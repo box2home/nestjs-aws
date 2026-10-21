@@ -1,16 +1,27 @@
 import {
+    S3Client,
+    PutObjectCommand,
+    GetObjectCommand,
+    CopyObjectCommand,
+    DeleteObjectCommand,
+    ListObjectsCommand,
+    HeadObjectCommand,
+    CopyObjectCommandInput,
+    DeleteObjectCommandInput,
+    GetObjectCommandInput,
+    HeadObjectCommandInput,
+    ListObjectsCommandInput,
+    PutObjectCommandInput,
+    S3ClientConfig,
+} from '@aws-sdk/client-s3';
+import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
+import {
     Injectable,
     Inject,
     Logger,
     HttpStatus,
     HttpException,
 } from '@nestjs/common';
-import * as AWS from 'aws-sdk';
-import {
-    CopyObjectRequest,
-    DeleteObjectRequest,
-    ListObjectsRequest,
-} from 'aws-sdk/clients/s3';
 
 import { CONFIG_CONNECTION_OPTIONS } from '../constants';
 import { IGetSignedUrlRequest } from '../interfaces/s3-get-signed-url-request.interface';
@@ -21,40 +32,42 @@ import { IGetSignedUrlRequest } from '../interfaces/s3-get-signed-url-request.in
  */
 @Injectable()
 export class AwsS3Service {
-    private readonly _s3: AWS.S3;
+    private readonly _s3: S3Client;
 
     constructor(
         @Inject(CONFIG_CONNECTION_OPTIONS)
-        private _options: AWS.S3.Types.ClientConfiguration,
+        private _options: S3ClientConfig,
     ) {
         Logger.log('initialising Aws Module', 'AWS S3 SERVICE');
-        this._s3 = new AWS.S3(_options);
+        this._s3 = new S3Client(_options);
     }
 
-    async upload(params: AWS.S3.Types.PutObjectRequest) {
+    async upload(params: PutObjectCommandInput) {
         return this._s3
-            .putObject(params)
-            .promise()
-            .then((info: AWS.S3.Types.PutObjectOutput) => {
+            .send(new PutObjectCommand(params))
+            .then(async info => {
                 Logger.log(`success[S3]: ${JSON.stringify(info)}`);
+                const region = await this._s3.config.region();
                 return [
                     {
                         statusCode: HttpStatus.OK,
                         message: 'success',
                         data: {
-                            url: `https://${params.Bucket}.s3-${this._s3.config.region}.amazonaws.com/${params.Key}`,
+                            url: `https://${params.Bucket}.s3-${region}.amazonaws.com/${params.Key}`,
                         },
                     },
                 ];
             })
-            .catch((err: AWS.AWSError) => {
+            .catch((err: any) => {
                 Logger.error(
                     err.message,
-                    `success[S3]: ${JSON.stringify(err)}`,
+                    `error[S3]: ${JSON.stringify(err)}`,
                 );
                 throw new HttpException(
                     {
-                        statusCode: err.statusCode,
+                        statusCode:
+                            err.$metadata?.httpStatusCode ??
+                            HttpStatus.BAD_REQUEST,
                         message: 'error',
                         data: err,
                     },
@@ -63,18 +76,23 @@ export class AwsS3Service {
             });
     }
 
-    async getObject(params: AWS.S3.Types.GetObjectAclRequest, encoding: BufferEncoding = 'utf8') {
+    async getObject(
+        params: GetObjectCommandInput,
+        encoding: BufferEncoding = 'utf8',
+    ) {
         try {
-            return this._s3
-                .getObject(params)
-                .promise()
-                .then(fileData => {
-                    return fileData.Body.toString(encoding);
-                });
-        } catch (error) {
+            const fileData = await this._s3.send(
+                new GetObjectCommand(params),
+            );
+            return fileData.Body
+                ? await fileData.Body.transformToString(encoding)
+                : '';
+        } catch (error: any) {
             throw new HttpException(
                 {
-                    statusCode: error.statusCode,
+                    statusCode:
+                        error.$metadata?.httpStatusCode ??
+                        HttpStatus.BAD_REQUEST,
                     message: 'error',
                     data: error,
                 },
@@ -85,18 +103,18 @@ export class AwsS3Service {
 
     async getUploadSignedUrl(params: IGetSignedUrlRequest) {
         try {
-            return this._s3
-                .getSignedUrlPromise('putObject', {
-                    ...params,
+            const { Expires, ...commandParams } = params;
+            const signedUrl = await getSignedUrl(
+                this._s3,
+                new PutObjectCommand({
+                    ...commandParams,
                     ACL: 'public-read',
-                })
-                .then((signedUrl: string) => {
-                    Logger.log(
-                        `signed url generated successfully: ${signedUrl}`,
-                    );
-                    return signedUrl;
-                });
-        } catch (err) {
+                }),
+                { expiresIn: Expires ?? 900 },
+            );
+            Logger.log(`signed url generated successfully: ${signedUrl}`);
+            return signedUrl;
+        } catch (err: any) {
             Logger.error(
                 err.message,
                 `unable to generate the signed url: ${JSON.stringify(err)}`,
@@ -105,17 +123,12 @@ export class AwsS3Service {
         }
     }
 
-    async copyObject(params: CopyObjectRequest) {
+    async copyObject(params: CopyObjectCommandInput) {
         try {
-            return this._s3.copyObject(params, async function(err, data) {
-                if (err) Logger.log(err, err.stack);
-                // an error occurred
-                else {
-                    Logger.log(data);
-                    return data;
-                } // successful response
-            });
-        } catch (err) {
+            const data = await this._s3.send(new CopyObjectCommand(params));
+            Logger.log(JSON.stringify(data));
+            return data;
+        } catch (err: any) {
             Logger.error(
                 err.message,
                 `unable to copy object: ${JSON.stringify(err)}`,
@@ -124,10 +137,10 @@ export class AwsS3Service {
         }
     }
 
-    async deleteObject(params: DeleteObjectRequest) {
+    async deleteObject(params: DeleteObjectCommandInput) {
         try {
-            return this._s3.deleteObject(params).promise();
-        } catch (err) {
+            return await this._s3.send(new DeleteObjectCommand(params));
+        } catch (err: any) {
             Logger.error(
                 err.message,
                 `unable to delete object: ${JSON.stringify(err)}`,
@@ -136,22 +149,22 @@ export class AwsS3Service {
         }
     }
 
-    async listObjects(params: ListObjectsRequest) {
+    async listObjects(params: ListObjectsCommandInput) {
         try {
-            return this._s3.listObjects(params).promise();
-        } catch (err) {
+            return await this._s3.send(new ListObjectsCommand(params));
+        } catch (err: any) {
             Logger.error(err.message, `unable to  ${JSON.stringify(err)}`);
             throw new HttpException(err.message, HttpStatus.BAD_REQUEST);
         }
     }
 
-    async checkExistenceFileFromBucket(params: AWS.S3.Types.HeadObjectRequest) {
+    async checkExistenceFileFromBucket(params: HeadObjectCommandInput) {
         try {
             // Check if the object exists
-            const signedUrl = await this._s3.headObject(params).promise();
+            await this._s3.send(new HeadObjectCommand(params));
 
-            return signedUrl ? true : false;
-        } catch (err) {
+            return true;
+        } catch (err: any) {
             // Log the error and throw an exception
             console.error('Error checking object existence:', err.message);
             Logger.error(err.message, `Unable to ${JSON.stringify(err)}`);

@@ -1,7 +1,17 @@
-import { Injectable, Inject, Logger, HttpStatus, HttpException } from '@nestjs/common';
-import { SNS } from 'aws-sdk';
-import { PublishResponse, PublishInput } from 'aws-sdk/clients/sns';
-import { ConfigurationOptions } from 'aws-sdk';
+import {
+    SNSClient,
+    PublishCommand,
+    PublishInput,
+    PublishResponse,
+    SNSClientConfig,
+} from '@aws-sdk/client-sns';
+import {
+    Injectable,
+    Inject,
+    Logger,
+    HttpStatus,
+    HttpException,
+} from '@nestjs/common';
 
 import { CONFIG_CONNECTION_OPTIONS } from '../constants';
 
@@ -11,34 +21,37 @@ import { CONFIG_CONNECTION_OPTIONS } from '../constants';
  */
 @Injectable()
 export class AwsSnsService {
-    private readonly _sns: SNS;
-    constructor(@Inject(CONFIG_CONNECTION_OPTIONS) private _options: ConfigurationOptions) {
+    private readonly _sns: SNSClient;
+    constructor(
+        @Inject(CONFIG_CONNECTION_OPTIONS) private _options: SNSClientConfig,
+    ) {
         Logger.log('initialising AWS Module', 'SNS SERVICE');
-        this._sns = new SNS(this._options);
+        this._sns = new SNSClient(this._options);
     }
 
     async sendSMS(smsOptions: PublishInput) {
-
         return this._sns
-                .publish(smsOptions)
-                .promise()
-                .then((info: PublishResponse) => {
-                    Logger.log(` success[sendSms]: ${JSON.stringify(info)}`);
-                    return [
-                        {
-                            statusCode: HttpStatus.OK,
-                            message: 'Sms sent',
-                            data: info,
-                        },
-                    ];
-                })
-                .catch((err) => {
-                    Logger.error('error[sendSms]:', err);
-                    throw new HttpException({
+            .send(new PublishCommand(smsOptions))
+            .then((info: PublishResponse) => {
+                Logger.log(` success[sendSms]: ${JSON.stringify(info)}`);
+                return [
+                    {
+                        statusCode: HttpStatus.OK,
+                        message: 'Sms sent',
+                        data: info,
+                    },
+                ];
+            })
+            .catch(err => {
+                Logger.error('error[sendSms]:', err);
+                throw new HttpException(
+                    {
                         statusCode: HttpStatus.BAD_REQUEST,
                         message: 'Failed to send',
                         data: err,
-                    }, HttpStatus.BAD_REQUEST);
-                });
+                    },
+                    HttpStatus.BAD_REQUEST,
+                );
+            });
     }
 }

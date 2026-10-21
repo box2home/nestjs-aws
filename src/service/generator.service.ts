@@ -1,5 +1,5 @@
 import { Injectable } from '@nestjs/common';
-import * as uuid from 'uuid/v1';
+import { randomUUID } from 'node:crypto';
 
 /**
  * @export
@@ -8,7 +8,7 @@ import * as uuid from 'uuid/v1';
 @Injectable()
 export class GeneratorService {
     public uuid(): string {
-        return uuid();
+        return randomUUID();
     }
 
     public fileName(ext: string) {

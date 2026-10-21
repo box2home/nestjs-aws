@@ -394,3 +394,6 @@ docker-compose.yml
 *.env
 dist
 logs
+
+# TypeScript incremental build info
+*.tsbuildinfo
